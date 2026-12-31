@@ -28,7 +28,7 @@ export interface PolicyEngine {
   evaluate(planJson: unknown): Promise<{ violations: string[] }>;
 }
 
-export type PlanStatus = "planned" | "denied" | "pending_approval" | "applied" | "rejected";
+export type PlanStatus = "planned" | "denied" | "pending_approval" | "applying" | "applied" | "failed" | "rejected";
 
 export type PlanRecord = {
   planId: string;
@@ -45,6 +45,11 @@ export type PlanRecord = {
 export interface PlanStore {
   save(record: PlanRecord): Promise<void>;
   get(planId: string): Promise<PlanRecord | undefined>;
+  /**
+   * Atomically claims a one-way step of the plan. True for the first caller
+   * only, across processes, and forever: a step is never taken twice.
+   */
+  claim(planId: string, step: "pending_approval" | "applying"): Promise<boolean>;
   /** The most recently applied plan for workspace `name`. */
   latestApplied(name: string): Promise<PlanRecord | undefined>;
 }

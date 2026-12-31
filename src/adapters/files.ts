@@ -5,7 +5,8 @@ import { newestApplied } from "./memory.js";
 
 /** Plans persist on disk because `pnpm approve` runs in a separate process. */
 export function createFilePlanStore(dir: string): PlanStore {
-  const file = (id: string) => path.join(dir, `${id.replace(/[^a-z0-9-]/gi, "")}.json`);
+  const base = (id: string) => path.join(dir, id.replace(/[^a-z0-9-]/gi, ""));
+  const file = (id: string) => `${base(id)}.json`;
   return {
     async save(record) {
       await mkdir(dir, { recursive: true });
@@ -18,6 +19,16 @@ export function createFilePlanStore(dir: string): PlanStore {
         return JSON.parse(await readFile(file(planId), "utf8")) as PlanRecord;
       } catch {
         return undefined;
+      }
+    },
+    async claim(planId, step) {
+      try {
+        // "wx" fails if the file exists: the OS picks one winner, even between processes.
+        await writeFile(`${base(planId)}.${step}.claim`, "", { flag: "wx" });
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw error;
       }
     },
     async latestApplied(name) {

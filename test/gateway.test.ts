@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { createFilePlanStore } from "../src/adapters/files.js";
 import { createGateway } from "../src/gateway.js";
 import { createFakeWorld } from "./fakes.js";
 
@@ -99,6 +103,63 @@ describe("approval guardrails", () => {
 
     await expect(gateway.approve(planId, "agent:claude")).rejects.toThrow(/only a human can approve/);
     expect(world.applied).toEqual([]);
+  });
+});
+
+describe("one approval, one apply", () => {
+  it("applies once when two people approve at the same time from separate processes", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "iag-plans-"));
+    try {
+      const world = createFakeWorld();
+      // `pnpm approve` runs in its own process, so nothing but the disk is shared.
+      const ana = createGateway({ ...world.ports, plans: createFilePlanStore(dir) });
+      const luis = createGateway({ ...world.ports, plans: createFilePlanStore(dir) });
+      const { planId } = await ana.planChange(devVm, "agent:claude");
+      await ana.requestApply(planId, "agent:claude");
+
+      const results = await Promise.allSettled([ana.approve(planId, "human:ana"), luis.approve(planId, "human:luis")]);
+
+      expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(world.applied).toEqual(["plan-1.tfplan"]);
+      expect((await ana.getPlan(planId))?.status).toBe("applied");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not let an agent reopen a plan that was already applied", async () => {
+    const world = createFakeWorld();
+    const gateway = createGateway(world.ports);
+    const { planId } = await gateway.planChange(devVm, "agent:claude");
+    await gateway.requestApply(planId, "agent:claude");
+    await gateway.approve(planId, "human:jorge");
+
+    await expect(gateway.requestApply(planId, "agent:claude")).rejects.toThrow(/is applied; plan the change again/);
+    expect((await gateway.getPlan(planId))?.status).toBe("applied");
+  });
+
+  it("accepts a repeated request while the plan is still waiting", async () => {
+    const world = createFakeWorld();
+    const gateway = createGateway(world.ports);
+    const { planId } = await gateway.planChange(devVm, "agent:claude");
+    await gateway.requestApply(planId, "agent:claude");
+
+    expect(await gateway.requestApply(planId, "agent:claude")).toEqual({ planId, status: "pending_approval" });
+  });
+
+  it("closes a plan whose apply failed and records the failure", async () => {
+    const world = createFakeWorld();
+    world.ports.tofu.apply = async () => {
+      throw new Error("saved plan is stale");
+    };
+    const gateway = createGateway(world.ports);
+    const { planId } = await gateway.planChange(devVm, "agent:claude");
+    await gateway.requestApply(planId, "agent:claude");
+
+    await expect(gateway.approve(planId, "human:jorge")).rejects.toThrow(/saved plan is stale/);
+
+    expect((await world.ports.audit.list()).at(-1)).toMatchObject({ action: "approve", planId, outcome: "failed" });
+    await expect(gateway.approve(planId, "human:jorge")).rejects.toThrow(/is failed, not pending approval/);
   });
 });
 

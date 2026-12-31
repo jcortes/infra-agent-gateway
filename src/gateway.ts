@@ -47,8 +47,14 @@ export function createGateway(ports: GatewayPorts) {
         throw new Error(`Plan ${planId} was denied by policy: ${record.violations.join("; ")}`);
       }
 
+      if (record.status !== "planned" && record.status !== "pending_approval") {
+        throw new Error(`Plan ${planId} is ${record.status}; plan the change again`);
+      }
+
+      // Only the first request writes, so a late one can't reopen a plan applied meanwhile.
+      const first = record.status === "planned" && (await plans.claim(planId, "pending_approval"));
       record.status = "pending_approval";
-      await plans.save(record);
+      if (first) await plans.save(record);
       await audit.append({ at: now().toISOString(), action: "request_apply", actor, planId, outcome: record.status });
 
       return { planId, status: record.status };
@@ -69,7 +75,22 @@ export function createGateway(ports: GatewayPorts) {
         throw new Error(`Plan ${planId} changed since it was reviewed; re-plan before applying`);
       }
 
-      const { output } = await backend.apply(record.planFile);
+      // Checking the status above isn't enough: two approvals can both read "pending_approval".
+      if (!(await plans.claim(planId, "applying"))) {
+        throw new Error(`Plan ${planId} was already approved by someone else`);
+      }
+      record.status = "applying";
+      await plans.save(record);
+
+      let output: string;
+      try {
+        ({ output } = await backend.apply(record.planFile));
+      } catch (error) {
+        record.status = "failed";
+        await plans.save(record);
+        await audit.append({ at: now().toISOString(), action: "approve", actor: approver, planId, outcome: record.status, detail: { error: String(error) } });
+        throw error;
+      }
       record.status = "applied";
       record.appliedAt = now().toISOString();
       await plans.save(record);
