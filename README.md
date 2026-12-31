@@ -58,6 +58,7 @@ There is no approve tool. See [ADR 0001](docs/adr/0001-agents-never-approve.md).
 | Unsafe workloads (privileged, no cpu/memory limits, system namespaces) | Rego in `policy/k8s.rego`, checked against the rendered manifest |
 | Agent applies its own change | No approve tool; the gateway also rejects non-`human:` approvers |
 | Plan swapped or changed after review | sha256 of the plan file (or rendered manifest) checked at apply; applies the saved file, never re-plans ([ADR 0002](docs/adr/0002-apply-the-reviewed-plan-byte-for-byte.md)) |
+| Same plan applied twice (two approvals at once, or an agent asking again) | Each plan has one atomic claim on apply; an applied or failed plan can't be reopened ([ADR 0003](docs/adr/0003-a-plan-is-applied-at-most-once.md)) |
 | No accountability | Append-only JSONL audit: who, what, plan id, policy result, approver, outcome |
 | Prompt injection via tool output | Output is data; AGENTS.md tells agents so, and no output can trigger an apply on its own |
 
@@ -73,6 +74,7 @@ docker run -d --name localstack -p 4566:4566 localstack/localstack:4   # free AW
 kind create cluster --name iag    # the gateway only ever uses context kind-iag (override: KUBE_CONTEXT)
 
 pnpm test               # gateway + MCP seams (fast, no tools needed)
+pnpm test:tear          # model tests: many orders of requests and approvals, two at a time
 pnpm test:policy        # Rego unit tests
 INTEGRATION=1 pnpm test test/integration.test.ts   # real OpenTofu + Conftest + LocalStack + kind
 ```
@@ -87,4 +89,4 @@ Approve from another terminal: `pnpm approve <planId>`.
 
 ## Tests
 
-Written test-first at four seams: the gateway core (fakes only for the external CLIs), the MCP surface (a real MCP client over an in-memory transport), the policies (`conftest verify`), and an integration suite against real OpenTofu, Conftest, LocalStack and kind.
+Written test-first at five seams: the gateway core (fakes only for the external CLIs), the same core driven through many action orders with [tear](https://github.com/anomalyco/tear), the MCP surface (a real MCP client over an in-memory transport), the policies (`conftest verify`), and an integration suite against real OpenTofu, Conftest, LocalStack and kind.

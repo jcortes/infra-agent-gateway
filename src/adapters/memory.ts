@@ -8,6 +8,7 @@ export const newestApplied = (records: PlanRecord[], name: string) =>
 
 export function createMemoryPlanStore(): PlanStore {
   const records = new Map<string, PlanRecord>();
+  const claims = new Set<string>();
   return {
     async save(record) {
       records.set(record.planId, structuredClone(record));
@@ -15,6 +16,12 @@ export function createMemoryPlanStore(): PlanStore {
     async get(planId) {
       const record = records.get(planId);
       return record && structuredClone(record);
+    },
+    async claim(planId, step) {
+      const key = `${planId}.${step}`;
+      if (claims.has(key)) return false;
+      claims.add(key);
+      return true;
     },
     async latestApplied(name) {
       const record = newestApplied([...records.values()], name);

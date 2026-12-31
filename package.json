@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test:policy": "conftest verify --policy policy",
     "start": "tsx src/main.ts",
-    "approve": "tsx src/cli/approve.ts"
+    "approve": "tsx src/cli/approve.ts",
+    "test:tear": "tear test test/gateway.tear.ts --runs 500"
   },
   "keywords": [],
   "author": "",
@@ -19,10 +20,17 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anomaly/tear": "^0.4.0",
     "@types/node": "^26.6.10",
+    "bun": "^1.5.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
-  "type": "module"
+  "type": "module",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "bun"
+    ]
+  }
 }
